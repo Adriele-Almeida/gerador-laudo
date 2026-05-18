@@ -1,325 +1,851 @@
-import React, { useState } from 'react';
-import { Camera, FileText, Plus, Trash2, Download, Image as ImageIcon, Loader2, AlignJustify } from 'lucide-react';
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-export default function App() {
-  const [templates, setTemplates] = useState({ capa: null, miolo: null });
-  const [rooms, setRooms] = useState([
-    { id: Date.now(), name: '', description: '', images: [] }
-  ]);
+  <title>Gerador de Laudos Automatizado</title>
 
-  const [isGenerating, setIsGenerating] = useState(false);
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
-  const handleTemplateUpload = (e, type) => {
-    const file = e.target.files[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = (event) => setTemplates(prev => ({ ...prev, [type]: event.target.result }));
-      reader.readAsDataURL(file);
-    }
-  };
+  <style>
+    :root {
+      --azul-900: #1e3a8a;
+      --azul-700: #1d4ed8;
+      --azul-600: #2563eb;
+      --azul-500: #3b82f6;
 
-  const handleRoomImages = (e, roomId) => {
-    const files = Array.from(e.target.files);
-    Promise.all(files.map(file => {
-      return new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onload = (event) => resolve(event.target.result);
-        reader.readAsDataURL(file);
-      });
-    })).then(base64Images => {
-      setRooms(prev => prev.map(room => 
-        room.id === roomId ? { ...room, images: [...room.images, ...base64Images] } : room
-      ));
-    });
-  };
+      --cinza-50: #f9fafb;
+      --cinza-100: #f3f4f6;
+      --cinza-200: #e5e7eb;
+      --cinza-300: #d1d5db;
+      --cinza-500: #6b7280;
+      --cinza-600: #4b5563;
+      --cinza-800: #1f2937;
 
-  const addRoom = () => setRooms([...rooms, { id: Date.now(), name: '', description: '', images: [] }]);
-  const updateRoom = (id, field, value) => setRooms(rooms.map(room => room.id === id ? { ...room, [field]: value } : room));
-  const removeRoom = (id) => setRooms(rooms.filter(room => room.id !== id));
+      --vermelho: #dc2626;
+      --branco: #ffffff;
 
-  const cropToSquare = (base64) => {
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const size = Math.min(img.width, img.height);
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        const startX = (img.width - size) / 2;
-        const startY = (img.height - size) / 2;
-        ctx.drawImage(img, startX, startY, size, size, 0, 0, size, size);
-        resolve(canvas.toDataURL('image/jpeg', 0.9));
-      };
-      img.src = base64;
-    });
-  };
-
-  const handleGeneratePDF = async () => {
-    if (!templates.capa || !templates.miolo) {
-      alert("Por favor, carregue os templates da Capa e do Miolo.");
-      return;
+      --sombra: 0 10px 20px rgba(15, 23, 42, 0.08);
     }
 
-    setIsGenerating(true);
+    * {
+      box-sizing: border-box;
+    }
 
-    try {
-      if (!window.jspdf) {
-        await new Promise((resolve, reject) => {
-          const script = document.createElement('script');
-          script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
-          script.onload = resolve;
-          script.onerror = reject;
-          document.head.appendChild(script);
-        });
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--cinza-100);
+      color: var(--cinza-800);
+      font-family: Arial, Helvetica, sans-serif;
+    }
+
+    .app {
+      width: min(100%, 960px);
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+    }
+
+    header {
+      margin-bottom: 32px;
+    }
+
+    h1 {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--azul-900);
+      font-size: clamp(26px, 4vw, 36px);
+      line-height: 1.1;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+
+    header p {
+      margin: 12px 0 0;
+      color: var(--cinza-600);
+      font-size: 16px;
+    }
+
+    .card {
+      background: var(--branco);
+      border-radius: 8px;
+      box-shadow: var(--sombra);
+      padding: 26px;
+      margin-bottom: 28px;
+      border-top: 4px solid var(--azul-500);
+    }
+
+    .card h2 {
+      margin: 0 0 22px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 22px;
+      line-height: 1.2;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    label {
+      display: block;
+      margin-bottom: 8px;
+      color: #374151;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    input[type="file"],
+    input[type="text"],
+    textarea {
+      width: 100%;
+      border: 1px solid var(--cinza-300);
+      border-radius: 6px;
+      background: var(--branco);
+      color: #111827;
+      font-size: 14px;
+      outline: none;
+    }
+
+    input[type="file"] {
+      padding: 9px;
+    }
+
+    input[type="text"] {
+      padding: 9px 10px;
+    }
+
+    textarea {
+      min-height: 170px;
+      padding: 14px;
+      resize: vertical;
+      font-family: Consolas, Monaco, monospace;
+      line-height: 1.5;
+    }
+
+    .status {
+      display: block;
+      margin-top: 8px;
+      color: var(--cinza-600);
+      font-size: 13px;
+    }
+
+    .room {
+      background: var(--cinza-50);
+      border: 1px solid var(--cinza-200);
+      border-radius: 8px;
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+
+    .room-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 14px;
+    }
+
+    .room-title {
+      border-width: 0 0 1px 0 !important;
+      border-radius: 0 !important;
+      background: transparent !important;
+      font-weight: 800;
+      font-size: 18px !important;
+      text-transform: uppercase;
+      max-width: 440px;
+    }
+
+    .danger {
+      border: none;
+      background: transparent;
+      color: var(--vermelho);
+      cursor: pointer;
+      font-size: 22px;
+      padding: 8px;
+      line-height: 1;
+    }
+
+    .danger:hover {
+      opacity: 0.75;
+    }
+
+    .preview-list {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-top: 12px;
+      min-height: 0;
+    }
+
+    .thumb {
+      width: 64px;
+      height: 64px;
+      object-fit: cover;
+      border: 1px solid var(--cinza-300);
+      border-radius: 6px;
+      flex: 0 0 auto;
+      background: var(--branco);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 16px;
+      font-weight: 800;
+      padding: 13px 22px;
+      transition: 0.15s ease;
+    }
+
+    .btn-secondary {
+      width: 100%;
+      background: var(--cinza-200);
+      color: #111827;
+    }
+
+    .btn-secondary:hover {
+      background: var(--cinza-300);
+    }
+
+    .btn-primary {
+      min-width: 280px;
+      background: var(--azul-600);
+      color: var(--branco);
+      box-shadow: var(--sombra);
+    }
+
+    .btn-primary:hover {
+      background: var(--azul-700);
+    }
+
+    .btn[disabled] {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      padding-bottom: 30px;
+    }
+
+    .spin {
+      display: inline-block;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    @media (max-width: 720px) {
+      .app {
+        padding: 22px 14px 44px;
       }
 
-      const { jsPDF } = window.jspdf;
-      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-
-      const leftMargin = 15;
-      const usableWidth = 180;
-      const bottomMargin = 277;
-      const topMarginMiolo = 35; 
-      
-      // --- PÁGINA 1: CAPA (A imagem já tem os dados fixados) ---
-      doc.addImage(templates.capa, 'PNG', 0, 0, 210, 297);
-      doc.setTextColor(51, 51, 51);
-      
-      // ALTURA INICIAL NA PÁGINA 1
-      let y = 155; 
-
-      // Função de Adicionar Página adaptada para receber Subtítulo Cinza
-      const addNewPage = (headerText = null) => {
-        doc.addPage();
-        doc.addImage(templates.miolo, 'PNG', 0, 0, 210, 297);
-        y = topMarginMiolo;
-
-        // Se passar um título (Página > 1 do mesmo ambiente), imprime no topo direito
-        if (headerText) {
-          doc.setFontSize(10);
-          doc.setFont('helvetica', 'bold');
-          doc.setTextColor(128, 128, 128); // 50% Cinza
-          
-          const textToPrint = headerText.toUpperCase();
-          const textW = doc.getTextWidth(textToPrint);
-          // 210 (largura A4) - 15 (margem direita) - largura do texto
-          doc.text(textToPrint, 210 - 15 - textW, 20); 
-          
-          doc.setTextColor(51, 51, 51); // Reseta a cor para o texto normal
-        }
-      };
-
-      // --- PROCESSAMENTO DOS AMBIENTES ---
-      for (const room of rooms) {
-        
-        // --- DIAGRAMAÇÃO DO TÍTULO DO AMBIENTE (Automático) ---
-        if (room.name) {
-          // Se não houver espaço para o Título Maior, cria nova página SEM cabeçalho cinza, 
-          // pois o Título Maior será impresso nela.
-          if (y > bottomMargin - 15) addNewPage();
-          
-          doc.setFontSize(14);
-          doc.setFont('helvetica', 'bold');
-          doc.text(room.name.toUpperCase(), leftMargin, y);
-          
-          // Linha decorativa abaixo do título principal
-          doc.setDrawColor(150, 150, 150);
-          doc.line(leftMargin, y + 2, leftMargin + usableWidth, y + 2);
-          y += 8;
-        }
-
-        const paragraphs = room.description.split('\n');
-
-        for (let para of paragraphs) {
-          if (para.trim() === '') { y += 4; continue; }
-
-          // --- DIAGRAMAÇÃO DE TÍTULO MENOR (##) ---
-          if (para.startsWith('##')) {
-            // A partir daqui, qualquer página nova do ambiente recebe o Título Cinza no topo
-            if (y > bottomMargin - 15) addNewPage(room.name);
-            
-            doc.setFontSize(14);
-            doc.setFont('helvetica', 'bold');
-            
-            let titleText = para.replace(/##\s*/, '').replace(/\*\*/g, '');
-            doc.text(titleText, leftMargin, y);
-            
-            doc.setDrawColor(200, 200, 200);
-            doc.line(leftMargin, y + 2, leftMargin + usableWidth, y + 2);
-            
-            y += 8;
-            continue;
-          }
-
-          // --- DIAGRAMAÇÃO DE TEXTO JUSTIFICADO ---
-          doc.setFontSize(10);
-          const parts = para.split('**');
-          let words = [];
-
-          parts.forEach((part, index) => {
-            const isBold = index % 2 !== 0; 
-            const splitWords = part.split(/\s+/).filter(w => w.length > 0);
-            splitWords.forEach(w => words.push({ text: w, bold: isBold }));
-          });
-
-          let lineBlocks = [];
-          let currentLineWidth = 0;
-          const standardSpace = doc.getTextWidth(' ');
-
-          for (let i = 0; i < words.length; i++) {
-            doc.setFont('helvetica', words[i].bold ? 'bold' : 'normal');
-            const wText = words[i].text;
-            const wWidth = doc.getTextWidth(wText);
-
-            if (currentLineWidth + wWidth + (lineBlocks.length > 0 ? standardSpace : 0) > usableWidth && lineBlocks.length > 0) {
-              if (y > bottomMargin) addNewPage(room.name);
-              
-              let drawX = leftMargin;
-              let totalWordWidth = 0;
-              
-              lineBlocks.forEach(b => {
-                doc.setFont('helvetica', b.bold ? 'bold' : 'normal');
-                totalWordWidth += doc.getTextWidth(b.text);
-              });
-              
-              let extraSpace = (usableWidth - totalWordWidth) / (lineBlocks.length > 1 ? lineBlocks.length - 1 : 1);
-              
-              lineBlocks.forEach((b, index) => {
-                doc.setFont('helvetica', b.bold ? 'bold' : 'normal');
-                doc.text(b.text, drawX, y);
-                drawX += doc.getTextWidth(b.text) + (index < lineBlocks.length - 1 ? extraSpace : 0);
-              });
-              
-              y += 5;
-              lineBlocks = [];
-              currentLineWidth = 0;
-            }
-            
-            doc.setFont('helvetica', words[i].bold ? 'bold' : 'normal');
-            lineBlocks.push(words[i]);
-            currentLineWidth += wWidth + (lineBlocks.length > 1 ? standardSpace : 0);
-          }
-
-          if (lineBlocks.length > 0) {
-            if (y > bottomMargin) addNewPage(room.name);
-            let drawX = leftMargin;
-            lineBlocks.forEach(b => {
-              doc.setFont('helvetica', b.bold ? 'bold' : 'normal');
-              doc.text(b.text, drawX, y);
-              drawX += doc.getTextWidth(b.text) + standardSpace;
-            });
-            y += 5;
-          }
-          y += 2; 
-        }
-
-        y += 6;
-
-        // --- DIAGRAMAÇÃO DE IMAGENS ---
-        const imgSize = 56; 
-        const gap = 6;
-        let currentX = leftMargin;
-
-        for (const imgBase64 of room.images) {
-          if (currentX + imgSize > leftMargin + usableWidth) {
-            currentX = leftMargin;
-            y += imgSize + gap;
-          }
-
-          if (y + imgSize > bottomMargin) {
-            addNewPage(room.name);
-            currentX = leftMargin;
-          }
-
-          const squareImg = await cropToSquare(imgBase64);
-          doc.addImage(squareImg, 'JPEG', currentX, y, imgSize, imgSize);
-          currentX += imgSize + gap;
-        }
-        
-        // Espaço final do ambiente se houverem fotos (Aumentado para dar mais respiro)
-        if (room.images.length > 0) {
-           y += imgSize + 25; 
-        } else {
-           y += 15;
-        }
+      .grid {
+        grid-template-columns: 1fr;
       }
 
-      doc.save(`Laudo_Vistoria.pdf`);
+      .card {
+        padding: 20px;
+      }
 
-    } catch (error) {
-      console.error("Erro ao gerar PDF:", error);
-      alert("Erro ao gerar o PDF.");
-    } finally {
-      setIsGenerating(false);
+      .room-head {
+        align-items: stretch;
+      }
+
+      .btn-primary {
+        width: 100%;
+        min-width: 0;
+      }
+
+      .actions {
+        justify-content: stretch;
+      }
     }
-  };
+  </style>
+</head>
 
-  return (
-    <div className="min-h-screen bg-gray-100 text-gray-800 font-sans">
-      <div className="p-6 max-w-4xl mx-auto">
-        <header className="mb-8">
-          <h1 className="text-3xl font-bold text-blue-900 flex items-center gap-2">
-            <FileText className="w-8 h-8" />
-            Gerador de Laudos Automatizado
-          </h1>
-          <p className="text-gray-600 mt-2 flex items-center gap-1">
-            Por Adriele Almeida | Estrategista Digital
-          </p>
-        </header>
+<body>
+  <main class="app">
+    <header>
+      <h1>
+        <span aria-hidden="true">▣</span>
+        Gerador de Laudos Automatizado
+      </h1>
+      <p>Por Adriele Almeida | Estrategista Digital</p>
+    </header>
 
-        {/* 1. Templates */}
-        <section className="bg-white p-6 rounded-lg shadow-md mb-6 border-t-4 border-blue-500">
-          <h2 className="text-xl font-semibold mb-4 flex items-center gap-2"><ImageIcon className="w-5 h-5"/> Upload dos Templates</h2>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Capa</label>
-              <input type="file" accept="image/*" onChange={(e) => handleTemplateUpload(e, 'capa')} className="w-full text-sm border p-2 rounded"/>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Miolo</label>
-              <input type="file" accept="image/*" onChange={(e) => handleTemplateUpload(e, 'miolo')} className="w-full text-sm border p-2 rounded"/>
-            </div>
-          </div>
-        </section>
+    <section class="card">
+      <h2>
+        <span aria-hidden="true">▧</span>
+        Upload dos Templates
+      </h2>
 
-        {/* 2. Ambientes */}
-        <section className="bg-white p-6 rounded-lg shadow-md mb-6 border-t-4 border-blue-500">
-          <h2 className="text-xl font-semibold mb-4 flex items-center gap-2"><Camera className="w-5 h-5"/> Ambientes</h2>
-          {rooms.map((room) => (
-            <div key={room.id} className="mb-6 border p-4 rounded bg-gray-50">
-              <div className="flex justify-between items-center mb-3">
-                <input type="text" value={room.name} onChange={e => updateRoom(room.id, 'name', e.target.value.toUpperCase())} className="font-bold text-lg bg-transparent border-b outline-none w-1/2" placeholder="AMBIENTE" />
-                <button onClick={() => removeRoom(room.id)} className="text-red-500 hover:text-red-700"><Trash2 className="w-5 h-5" /></button>
-              </div>
-              
-              <textarea 
-                value={room.description} 
-                onChange={e => updateRoom(room.id, 'description', e.target.value)} 
-                placeholder="Exemplo:&#10;1.1 **Piso:** Revestido em cerâmica..." 
-                className="w-full p-3 border rounded h-40 mb-3 text-sm font-mono leading-relaxed" 
-              />
-              
-              <div>
-                <label className="block text-sm font-medium mb-1">Fotos do Ambiente</label>
-                <input type="file" multiple accept="image/*" onChange={(e) => handleRoomImages(e, room.id)} className="w-full text-sm" />
-                <div className="flex gap-2 mt-3 overflow-x-auto">
-                  {room.images.map((img, i) => <img key={i} src={img} className="h-16 w-16 object-cover rounded border" alt="" />)}
-                </div>
-              </div>
-            </div>
-          ))}
-          <button onClick={addRoom} className="flex items-center gap-2 bg-gray-200 px-4 py-2 rounded w-full justify-center font-medium hover:bg-gray-300"><Plus className="w-4 h-4" /> Novo Ambiente</button>
-        </section>
+      <div class="grid">
+        <div>
+          <label for="template-capa">Capa</label>
+          <input id="template-capa" type="file" accept="image/*" />
+          <span id="status-capa" class="status">Nenhum ficheiro selecionado</span>
+        </div>
 
-        {/* 3. Ação Final */}
-        <div className="flex justify-end pb-12">
-          <button onClick={handleGeneratePDF} disabled={isGenerating} className={`flex items-center gap-2 px-6 py-3 rounded-lg shadow font-bold text-white ${isGenerating ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>
-            {isGenerating ? <Loader2 className="w-6 h-6 animate-spin" /> : <Download className="w-6 h-6" />}
-            {isGenerating ? 'Gerando Diagramação...' : 'Baixar Laudo Justificado'}
-          </button>
+        <div>
+          <label for="template-miolo">Miolo</label>
+          <input id="template-miolo" type="file" accept="image/*" />
+          <span id="status-miolo" class="status">Nenhum ficheiro selecionado</span>
         </div>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span aria-hidden="true">▣</span>
+        Ambientes
+      </h2>
+
+      <div id="rooms"></div>
+
+      <button id="add-room" class="btn btn-secondary" type="button">
+        ＋ Novo Ambiente
+      </button>
+    </section>
+
+    <div class="actions">
+      <button id="generate-pdf" class="btn btn-primary" type="button">
+        ⇩ Baixar Laudo Justificado
+      </button>
     </div>
-  );
-}
+  </main>
+
+  <script>
+    const state = {
+      templates: {
+        capa: null,
+        miolo: null
+      },
+      rooms: [
+        {
+          id: Date.now(),
+          name: '',
+          description: '',
+          images: []
+        }
+      ],
+      isGenerating: false
+    };
+
+    const $ = (selector) => document.querySelector(selector);
+
+    const roomsEl = $('#rooms');
+    const generateBtn = $('#generate-pdf');
+
+    function fileToDataURL(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+
+        reader.onload = (event) => resolve(event.target.result);
+        reader.onerror = reject;
+
+        reader.readAsDataURL(file);
+      });
+    }
+
+    function imageFormat(base64) {
+      const value = String(base64 || '').toLowerCase();
+
+      if (value.startsWith('data:image/jpeg') || value.startsWith('data:image/jpg')) {
+        return 'JPEG';
+      }
+
+      return 'PNG';
+    }
+
+    function setGenerating(active) {
+      state.isGenerating = active;
+      generateBtn.disabled = active;
+
+      generateBtn.innerHTML = active
+        ? '<span class="spin">◌</span> Gerando Diagramação...'
+        : '⇩ Baixar Laudo Justificado';
+    }
+
+    async function handleTemplateUpload(event, type) {
+      const file = event.target.files && event.target.files[0];
+
+      if (!file) return;
+
+      state.templates[type] = await fileToDataURL(file);
+
+      $(`#status-${type}`).textContent = file.name;
+    }
+
+    async function handleRoomImages(event, roomId) {
+      const files = Array.from(event.target.files || []);
+
+      if (!files.length) return;
+
+      const images = await Promise.all(files.map(fileToDataURL));
+      const room = state.rooms.find((item) => item.id === roomId);
+
+      if (room) {
+        room.images.push(...images);
+      }
+
+      event.target.value = '';
+      renderRooms();
+    }
+
+    function addRoom() {
+      state.rooms.push({
+        id: Date.now() + Math.random(),
+        name: '',
+        description: '',
+        images: []
+      });
+
+      renderRooms();
+    }
+
+    function updateRoom(roomId, field, value) {
+      const room = state.rooms.find((item) => item.id === roomId);
+
+      if (!room) return;
+
+      room[field] = field === 'name' ? value.toUpperCase() : value;
+    }
+
+    function removeRoom(roomId) {
+      state.rooms = state.rooms.filter((item) => item.id !== roomId);
+
+      if (!state.rooms.length) {
+        addRoom();
+      } else {
+        renderRooms();
+      }
+    }
+
+    function escapeHtml(value) {
+      return String(value || '')
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#039;');
+    }
+
+    function renderRooms() {
+      roomsEl.innerHTML = '';
+
+      state.rooms.forEach((room, index) => {
+        const wrapper = document.createElement('div');
+
+        wrapper.className = 'room';
+
+        wrapper.innerHTML = `
+          <div class="room-head">
+            <input
+              class="room-title"
+              type="text"
+              value="${escapeHtml(room.name)}"
+              placeholder="AMBIENTE"
+              aria-label="Nome do ambiente ${index + 1}"
+            />
+
+            <button
+              class="danger"
+              type="button"
+              title="Remover ambiente"
+              aria-label="Remover ambiente"
+            >
+              🗑
+            </button>
+          </div>
+
+          <textarea
+            placeholder="Exemplo:\n1.1 **Piso:** Revestido em cerâmica..."
+            aria-label="Descrição do ambiente ${index + 1}"
+          >${escapeHtml(room.description)}</textarea>
+
+          <div style="margin-top: 14px;">
+            <label>Fotos do Ambiente</label>
+            <input class="room-images" type="file" multiple accept="image/*" />
+            <div class="preview-list"></div>
+          </div>
+        `;
+
+        const nameInput = wrapper.querySelector('.room-title');
+        const descriptionInput = wrapper.querySelector('textarea');
+        const removeBtn = wrapper.querySelector('.danger');
+        const imagesInput = wrapper.querySelector('.room-images');
+        const preview = wrapper.querySelector('.preview-list');
+
+        nameInput.addEventListener('input', (event) => {
+          updateRoom(room.id, 'name', event.target.value);
+          event.target.value = event.target.value.toUpperCase();
+        });
+
+        descriptionInput.addEventListener('input', (event) => {
+          updateRoom(room.id, 'description', event.target.value);
+        });
+
+        removeBtn.addEventListener('click', () => {
+          removeRoom(room.id);
+        });
+
+        imagesInput.addEventListener('change', (event) => {
+          handleRoomImages(event, room.id);
+        });
+
+        room.images.forEach((img) => {
+          const image = document.createElement('img');
+
+          image.className = 'thumb';
+          image.src = img;
+          image.alt = '';
+
+          preview.appendChild(image);
+        });
+
+        roomsEl.appendChild(wrapper);
+      });
+    }
+
+    function cropToSquare(base64) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          const size = Math.min(img.width, img.height);
+
+          canvas.width = size;
+          canvas.height = size;
+
+          const ctx = canvas.getContext('2d');
+
+          const startX = (img.width - size) / 2;
+          const startY = (img.height - size) / 2;
+
+          ctx.drawImage(
+            img,
+            startX,
+            startY,
+            size,
+            size,
+            0,
+            0,
+            size,
+            size
+          );
+
+          resolve(canvas.toDataURL('image/jpeg', 0.9));
+        };
+
+        img.onerror = reject;
+        img.src = base64;
+      });
+    }
+
+    function drawJustifiedLine(doc, lineBlocks, y, leftMargin, usableWidth, isLastLine) {
+      let drawX = leftMargin;
+      const standardSpace = doc.getTextWidth(' ');
+
+      if (!isLastLine && lineBlocks.length > 1) {
+        let totalWordWidth = 0;
+
+        lineBlocks.forEach((block) => {
+          doc.setFont('helvetica', block.bold ? 'bold' : 'normal');
+          totalWordWidth += doc.getTextWidth(block.text);
+        });
+
+        const extraSpace = (usableWidth - totalWordWidth) / (lineBlocks.length - 1);
+
+        lineBlocks.forEach((block, index) => {
+          doc.setFont('helvetica', block.bold ? 'bold' : 'normal');
+          doc.text(block.text, drawX, y);
+
+          drawX += doc.getTextWidth(block.text) + (
+            index < lineBlocks.length - 1 ? extraSpace : 0
+          );
+        });
+
+        return;
+      }
+
+      lineBlocks.forEach((block) => {
+        doc.setFont('helvetica', block.bold ? 'bold' : 'normal');
+        doc.text(block.text, drawX, y);
+
+        drawX += doc.getTextWidth(block.text) + standardSpace;
+      });
+    }
+
+    async function generatePDF() {
+      if (!state.templates.capa || !state.templates.miolo) {
+        alert('Por favor, carregue os templates da Capa e do Miolo.');
+        return;
+      }
+
+      if (!window.jspdf || !window.jspdf.jsPDF) {
+        alert('A biblioteca de PDF não carregou. Verifique a conexão e tente novamente.');
+        return;
+      }
+
+      setGenerating(true);
+
+      try {
+        const { jsPDF } = window.jspdf;
+
+        const doc = new jsPDF({
+          orientation: 'portrait',
+          unit: 'mm',
+          format: 'a4'
+        });
+
+        const leftMargin = 15;
+        const usableWidth = 180;
+        const bottomMargin = 277;
+        const topMarginMiolo = 35;
+
+        let y = 155;
+
+        doc.addImage(
+          state.templates.capa,
+          imageFormat(state.templates.capa),
+          0,
+          0,
+          210,
+          297
+        );
+
+        doc.setTextColor(51, 51, 51);
+
+        const addNewPage = (headerText = null) => {
+          doc.addPage();
+
+          doc.addImage(
+            state.templates.miolo,
+            imageFormat(state.templates.miolo),
+            0,
+            0,
+            210,
+            297
+          );
+
+          y = topMarginMiolo;
+
+          if (headerText) {
+            doc.setFontSize(10);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(128, 128, 128);
+
+            const textToPrint = String(headerText).toUpperCase();
+            const textW = doc.getTextWidth(textToPrint);
+
+            doc.text(textToPrint, 210 - 15 - textW, 20);
+
+            doc.setTextColor(51, 51, 51);
+          }
+        };
+
+        for (const room of state.rooms) {
+          if (room.name) {
+            if (y > bottomMargin - 15) {
+              addNewPage();
+            }
+
+            doc.setFontSize(14);
+            doc.setFont('helvetica', 'bold');
+            doc.setTextColor(51, 51, 51);
+
+            doc.text(room.name.toUpperCase(), leftMargin, y);
+
+            doc.setDrawColor(150, 150, 150);
+            doc.line(leftMargin, y + 2, leftMargin + usableWidth, y + 2);
+
+            y += 8;
+          }
+
+          const paragraphs = String(room.description || '').split('\n');
+
+          for (const originalPara of paragraphs) {
+            let para = String(originalPara || '');
+
+            if (para.trim() === '') {
+              y += 4;
+              continue;
+            }
+
+            if (para.startsWith('##')) {
+              if (y > bottomMargin - 15) {
+                addNewPage(room.name);
+              }
+
+              doc.setFontSize(14);
+              doc.setFont('helvetica', 'bold');
+              doc.setTextColor(51, 51, 51);
+
+              const titleText = para
+                .replace(/##\s*/, '')
+                .replace(/\*\*/g, '');
+
+              doc.text(titleText, leftMargin, y);
+
+              doc.setDrawColor(200, 200, 200);
+              doc.line(leftMargin, y + 2, leftMargin + usableWidth, y + 2);
+
+              y += 8;
+              continue;
+            }
+
+            doc.setFontSize(10);
+
+            const parts = para.split('**');
+            const words = [];
+
+            parts.forEach((part, index) => {
+              const isBold = index % 2 !== 0;
+
+              part
+                .split(/\s+/)
+                .filter(Boolean)
+                .forEach((word) => {
+                  words.push({
+                    text: word,
+                    bold: isBold
+                  });
+                });
+            });
+
+            let lineBlocks = [];
+            let currentLineWidth = 0;
+            const standardSpace = doc.getTextWidth(' ');
+
+            for (let i = 0; i < words.length; i++) {
+              doc.setFont('helvetica', words[i].bold ? 'bold' : 'normal');
+
+              const wordWidth = doc.getTextWidth(words[i].text);
+              const projectedWidth =
+                currentLineWidth + wordWidth + (lineBlocks.length > 0 ? standardSpace : 0);
+
+              if (projectedWidth > usableWidth && lineBlocks.length > 0) {
+                if (y > bottomMargin) {
+                  addNewPage(room.name);
+                }
+
+                drawJustifiedLine(
+                  doc,
+                  lineBlocks,
+                  y,
+                  leftMargin,
+                  usableWidth,
+                  false
+                );
+
+                y += 5;
+                lineBlocks = [];
+                currentLineWidth = 0;
+              }
+
+              lineBlocks.push(words[i]);
+              currentLineWidth += wordWidth + (lineBlocks.length > 1 ? standardSpace : 0);
+            }
+
+            if (lineBlocks.length > 0) {
+              if (y > bottomMargin) {
+                addNewPage(room.name);
+              }
+
+              drawJustifiedLine(
+                doc,
+                lineBlocks,
+                y,
+                leftMargin,
+                usableWidth,
+                true
+              );
+
+              y += 5;
+            }
+
+            y += 2;
+          }
+
+          y += 6;
+
+          const imgSize = 56;
+          const gap = 6;
+
+          let currentX = leftMargin;
+
+          for (const imgBase64 of room.images) {
+            if (currentX + imgSize > leftMargin + usableWidth) {
+              currentX = leftMargin;
+              y += imgSize + gap;
+            }
+
+            if (y + imgSize > bottomMargin) {
+              addNewPage(room.name);
+              currentX = leftMargin;
+            }
+
+            const squareImg = await cropToSquare(imgBase64);
+
+            doc.addImage(
+              squareImg,
+              'JPEG',
+              currentX,
+              y,
+              imgSize,
+              imgSize
+            );
+
+            currentX += imgSize + gap;
+          }
+
+          if (room.images.length > 0) {
+            y += imgSize + 25;
+          } else {
+            y += 15;
+          }
+        }
+
+        doc.save('Laudo_Vistoria.pdf');
+      } catch (error) {
+        console.error('Erro ao gerar PDF:', error);
+        alert('Erro ao gerar o PDF. Confira se os arquivos enviados são imagens válidas.');
+      } finally {
+        setGenerating(false);
+      }
+    }
+
+    $('#template-capa').addEventListener('change', (event) => {
+      handleTemplateUpload(event, 'capa');
+    });
+
+    $('#template-miolo').addEventListener('change', (event) => {
+      handleTemplateUpload(event, 'miolo');
+    });
+
+    $('#add-room').addEventListener('click', addRoom);
+
+    generateBtn.addEventListener('click', generatePDF);
+
+    renderRooms();
+  </script>
+</body>
+</html>
