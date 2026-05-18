@@ -1,0 +1,325 @@
+import React, { useState } from 'react';
+import { Camera, FileText, Plus, Trash2, Download, Image as ImageIcon, Loader2, AlignJustify } from 'lucide-react';
+
+export default function App() {
+  const [templates, setTemplates] = useState({ capa: null, miolo: null });
+  const [rooms, setRooms] = useState([
+    { id: Date.now(), name: '', description: '', images: [] }
+  ]);
+
+  const [isGenerating, setIsGenerating] = useState(false);
+
+  const handleTemplateUpload = (e, type) => {
+    const file = e.target.files[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onload = (event) => setTemplates(prev => ({ ...prev, [type]: event.target.result }));
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handleRoomImages = (e, roomId) => {
+    const files = Array.from(e.target.files);
+    Promise.all(files.map(file => {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (event) => resolve(event.target.result);
+        reader.readAsDataURL(file);
+      });
+    })).then(base64Images => {
+      setRooms(prev => prev.map(room => 
+        room.id === roomId ? { ...room, images: [...room.images, ...base64Images] } : room
+      ));
+    });
+  };
+
+  const addRoom = () => setRooms([...rooms, { id: Date.now(), name: '', description: '', images: [] }]);
+  const updateRoom = (id, field, value) => setRooms(rooms.map(room => room.id === id ? { ...room, [field]: value } : room));
+  const removeRoom = (id) => setRooms(rooms.filter(room => room.id !== id));
+
+  const cropToSquare = (base64) => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const size = Math.min(img.width, img.height);
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const startX = (img.width - size) / 2;
+        const startY = (img.height - size) / 2;
+        ctx.drawImage(img, startX, startY, size, size, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
+      };
+      img.src = base64;
+    });
+  };
+
+  const handleGeneratePDF = async () => {
+    if (!templates.capa || !templates.miolo) {
+      alert("Por favor, carregue os templates da Capa e do Miolo.");
+      return;
+    }
+
+    setIsGenerating(true);
+
+    try {
+      if (!window.jspdf) {
+        await new Promise((resolve, reject) => {
+          const script = document.createElement('script');
+          script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+          script.onload = resolve;
+          script.onerror = reject;
+          document.head.appendChild(script);
+        });
+      }
+
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+
+      const leftMargin = 15;
+      const usableWidth = 180;
+      const bottomMargin = 277;
+      const topMarginMiolo = 35; 
+      
+      // --- PÁGINA 1: CAPA (A imagem já tem os dados fixados) ---
+      doc.addImage(templates.capa, 'PNG', 0, 0, 210, 297);
+      doc.setTextColor(51, 51, 51);
+      
+      // ALTURA INICIAL NA PÁGINA 1
+      let y = 155; 
+
+      // Função de Adicionar Página adaptada para receber Subtítulo Cinza
+      const addNewPage = (headerText = null) => {
+        doc.addPage();
+        doc.addImage(templates.miolo, 'PNG', 0, 0, 210, 297);
+        y = topMarginMiolo;
+
+        // Se passar um título (Página > 1 do mesmo ambiente), imprime no topo direito
+        if (headerText) {
+          doc.setFontSize(10);
+          doc.setFont('helvetica', 'bold');
+          doc.setTextColor(128, 128, 128); // 50% Cinza
+          
+          const textToPrint = headerText.toUpperCase();
+          const textW = doc.getTextWidth(textToPrint);
+          // 210 (largura A4) - 15 (margem direita) - largura do texto
+          doc.text(textToPrint, 210 - 15 - textW, 20); 
+          
+          doc.setTextColor(51, 51, 51); // Reseta a cor para o texto normal
+        }
+      };
+
+      // --- PROCESSAMENTO DOS AMBIENTES ---
+      for (const room of rooms) {
+        
+        // --- DIAGRAMAÇÃO DO TÍTULO DO AMBIENTE (Automático) ---
+        if (room.name) {
+          // Se não houver espaço para o Título Maior, cria nova página SEM cabeçalho cinza, 
+          // pois o Título Maior será impresso nela.
+          if (y > bottomMargin - 15) addNewPage();
+          
+          doc.setFontSize(14);
+          doc.setFont('helvetica', 'bold');
+          doc.text(room.name.toUpperCase(), leftMargin, y);
+          
+          // Linha decorativa abaixo do título principal
+          doc.setDrawColor(150, 150, 150);
+          doc.line(leftMargin, y + 2, leftMargin + usableWidth, y + 2);
+          y += 8;
+        }
+
+        const paragraphs = room.description.split('\n');
+
+        for (let para of paragraphs) {
+          if (para.trim() === '') { y += 4; continue; }
+
+          // --- DIAGRAMAÇÃO DE TÍTULO MENOR (##) ---
+          if (para.startsWith('##')) {
+            // A partir daqui, qualquer página nova do ambiente recebe o Título Cinza no topo
+            if (y > bottomMargin - 15) addNewPage(room.name);
+            
+            doc.setFontSize(14);
+            doc.setFont('helvetica', 'bold');
+            
+            let titleText = para.replace(/##\s*/, '').replace(/\*\*/g, '');
+            doc.text(titleText, leftMargin, y);
+            
+            doc.setDrawColor(200, 200, 200);
+            doc.line(leftMargin, y + 2, leftMargin + usableWidth, y + 2);
+            
+            y += 8;
+            continue;
+          }
+
+          // --- DIAGRAMAÇÃO DE TEXTO JUSTIFICADO ---
+          doc.setFontSize(10);
+          const parts = para.split('**');
+          let words = [];
+
+          parts.forEach((part, index) => {
+            const isBold = index % 2 !== 0; 
+            const splitWords = part.split(/\s+/).filter(w => w.length > 0);
+            splitWords.forEach(w => words.push({ text: w, bold: isBold }));
+          });
+
+          let lineBlocks = [];
+          let currentLineWidth = 0;
+          const standardSpace = doc.getTextWidth(' ');
+
+          for (let i = 0; i < words.length; i++) {
+            doc.setFont('helvetica', words[i].bold ? 'bold' : 'normal');
+            const wText = words[i].text;
+            const wWidth = doc.getTextWidth(wText);
+
+            if (currentLineWidth + wWidth + (lineBlocks.length > 0 ? standardSpace : 0) > usableWidth && lineBlocks.length > 0) {
+              if (y > bottomMargin) addNewPage(room.name);
+              
+              let drawX = leftMargin;
+              let totalWordWidth = 0;
+              
+              lineBlocks.forEach(b => {
+                doc.setFont('helvetica', b.bold ? 'bold' : 'normal');
+                totalWordWidth += doc.getTextWidth(b.text);
+              });
+              
+              let extraSpace = (usableWidth - totalWordWidth) / (lineBlocks.length > 1 ? lineBlocks.length - 1 : 1);
+              
+              lineBlocks.forEach((b, index) => {
+                doc.setFont('helvetica', b.bold ? 'bold' : 'normal');
+                doc.text(b.text, drawX, y);
+                drawX += doc.getTextWidth(b.text) + (index < lineBlocks.length - 1 ? extraSpace : 0);
+              });
+              
+              y += 5;
+              lineBlocks = [];
+              currentLineWidth = 0;
+            }
+            
+            doc.setFont('helvetica', words[i].bold ? 'bold' : 'normal');
+            lineBlocks.push(words[i]);
+            currentLineWidth += wWidth + (lineBlocks.length > 1 ? standardSpace : 0);
+          }
+
+          if (lineBlocks.length > 0) {
+            if (y > bottomMargin) addNewPage(room.name);
+            let drawX = leftMargin;
+            lineBlocks.forEach(b => {
+              doc.setFont('helvetica', b.bold ? 'bold' : 'normal');
+              doc.text(b.text, drawX, y);
+              drawX += doc.getTextWidth(b.text) + standardSpace;
+            });
+            y += 5;
+          }
+          y += 2; 
+        }
+
+        y += 6;
+
+        // --- DIAGRAMAÇÃO DE IMAGENS ---
+        const imgSize = 56; 
+        const gap = 6;
+        let currentX = leftMargin;
+
+        for (const imgBase64 of room.images) {
+          if (currentX + imgSize > leftMargin + usableWidth) {
+            currentX = leftMargin;
+            y += imgSize + gap;
+          }
+
+          if (y + imgSize > bottomMargin) {
+            addNewPage(room.name);
+            currentX = leftMargin;
+          }
+
+          const squareImg = await cropToSquare(imgBase64);
+          doc.addImage(squareImg, 'JPEG', currentX, y, imgSize, imgSize);
+          currentX += imgSize + gap;
+        }
+        
+        // Espaço final do ambiente se houverem fotos (Aumentado para dar mais respiro)
+        if (room.images.length > 0) {
+           y += imgSize + 25; 
+        } else {
+           y += 15;
+        }
+      }
+
+      doc.save(`Laudo_Vistoria.pdf`);
+
+    } catch (error) {
+      console.error("Erro ao gerar PDF:", error);
+      alert("Erro ao gerar o PDF.");
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-100 text-gray-800 font-sans">
+      <div className="p-6 max-w-4xl mx-auto">
+        <header className="mb-8">
+          <h1 className="text-3xl font-bold text-blue-900 flex items-center gap-2">
+            <FileText className="w-8 h-8" />
+            Gerador de Laudos Automatizado
+          </h1>
+          <p className="text-gray-600 mt-2 flex items-center gap-1">
+            Por Adriele Almeida | Estrategista Digital
+          </p>
+        </header>
+
+        {/* 1. Templates */}
+        <section className="bg-white p-6 rounded-lg shadow-md mb-6 border-t-4 border-blue-500">
+          <h2 className="text-xl font-semibold mb-4 flex items-center gap-2"><ImageIcon className="w-5 h-5"/> Upload dos Templates</h2>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Capa</label>
+              <input type="file" accept="image/*" onChange={(e) => handleTemplateUpload(e, 'capa')} className="w-full text-sm border p-2 rounded"/>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Miolo</label>
+              <input type="file" accept="image/*" onChange={(e) => handleTemplateUpload(e, 'miolo')} className="w-full text-sm border p-2 rounded"/>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Ambientes */}
+        <section className="bg-white p-6 rounded-lg shadow-md mb-6 border-t-4 border-blue-500">
+          <h2 className="text-xl font-semibold mb-4 flex items-center gap-2"><Camera className="w-5 h-5"/> Ambientes</h2>
+          {rooms.map((room) => (
+            <div key={room.id} className="mb-6 border p-4 rounded bg-gray-50">
+              <div className="flex justify-between items-center mb-3">
+                <input type="text" value={room.name} onChange={e => updateRoom(room.id, 'name', e.target.value.toUpperCase())} className="font-bold text-lg bg-transparent border-b outline-none w-1/2" placeholder="AMBIENTE" />
+                <button onClick={() => removeRoom(room.id)} className="text-red-500 hover:text-red-700"><Trash2 className="w-5 h-5" /></button>
+              </div>
+              
+              <textarea 
+                value={room.description} 
+                onChange={e => updateRoom(room.id, 'description', e.target.value)} 
+                placeholder="Exemplo:&#10;1.1 **Piso:** Revestido em cerâmica..." 
+                className="w-full p-3 border rounded h-40 mb-3 text-sm font-mono leading-relaxed" 
+              />
+              
+              <div>
+                <label className="block text-sm font-medium mb-1">Fotos do Ambiente</label>
+                <input type="file" multiple accept="image/*" onChange={(e) => handleRoomImages(e, room.id)} className="w-full text-sm" />
+                <div className="flex gap-2 mt-3 overflow-x-auto">
+                  {room.images.map((img, i) => <img key={i} src={img} className="h-16 w-16 object-cover rounded border" alt="" />)}
+                </div>
+              </div>
+            </div>
+          ))}
+          <button onClick={addRoom} className="flex items-center gap-2 bg-gray-200 px-4 py-2 rounded w-full justify-center font-medium hover:bg-gray-300"><Plus className="w-4 h-4" /> Novo Ambiente</button>
+        </section>
+
+        {/* 3. Ação Final */}
+        <div className="flex justify-end pb-12">
+          <button onClick={handleGeneratePDF} disabled={isGenerating} className={`flex items-center gap-2 px-6 py-3 rounded-lg shadow font-bold text-white ${isGenerating ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}>
+            {isGenerating ? <Loader2 className="w-6 h-6 animate-spin" /> : <Download className="w-6 h-6" />}
+            {isGenerating ? 'Gerando Diagramação...' : 'Baixar Laudo Justificado'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
